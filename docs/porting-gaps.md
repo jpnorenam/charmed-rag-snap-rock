@@ -1,0 +1,144 @@
+# Snap → rock porting gaps
+
+rag-cli was written for a strictly-confined snap. These are the places where it
+assumes snapd and what the rock does about each. **G1 blocks ragd from starting at
+all**; the others shape the charm.
+
+Source references are to `../rag-snap` (module `github.com/jpnorenam/rag-snap`).
+
+| ID | Gap | Where | Status |
+|----|-----|-------|--------|
+| G1 | Config is read and written only through `snapctl` | `pkg/storage/config.go` `NewConfig()` hardcodes `NewSnapctlStorage()`; `cmd/ragd/main.go` | **Proposed upstream** (blocking) |
+| G2 | State paths come from `$SNAP_COMMON` | `internal/api/config.go` `ResolveSocketConfig`, `internal/api/token.go` `tokenPath` (fall back to `os.TempDir()`) | Bridged: `start-ragd.sh` exports `SNAP_COMMON=$RAG_STATE_DIR`; proposed upstream as `RAG_STATE_DIR` |
+| G3 | Package-layer keys are registered by snap hooks | `snap/hooks/install`, `snap/hooks/post-refresh`, `apps/package-config.sh` | Decided: the charm renders every key from `juju config` |
+| G4 | Unix-socket auth via `SO_PEERCRED` and group membership | `internal/api/auth.go` `userInGroup`, `api.socket.group` (default `rag`) | Open, needs a decision |
+| G5 | The TCP listener only binds loopback | `internal/api/loopback.go` `requireLoopbackHost` | Open, needs a decision |
+| G6 | `$SNAP` triggers snapctl calls | `cmd/cli/main.go` (`snapctl.Services()` when `$SNAP` is set), `cmd/cli/basic/status.go` | Mitigated: never set `SNAP` in the rock; `rag status` fix proposed upstream |
+| G7 | Secrets are passed through a systemd drop-in | `snap/snapcraft.yaml` `ragd` comment | Rock: Pebble service `environment`, set by the charm |
+| G8 | `elasticdump` is found under `$SNAP/usr/bin` | `cmd/cli/basic/knowledge/export.go` `findElasticdump` | OK: falls back to `PATH`, and the snap stages it to `/usr/bin` |
+| G9 | Version reported from `$SNAP_VERSION` | `internal/buildinfo/buildinfo.go` | Bridged: `start-ragd.sh` sets a default |
+
+## Upstream change
+
+G1, G2 and G6 are addressed by the OpenSpec change `add-container-runtime-support` on the
+rag-snap branch `feat/container-runtime` (`../rag-snap/openspec/changes/add-container-runtime-support/`).
+It is implemented there (commit `55f141d`) but not yet merged. It follows option 1 below, as a
+**read-only** store. `RAG_CONFIG_FILE` selects a JSON file store that rag-cli never writes,
+and `RAG_STATE_DIR` sets the state directory. Once it ships in the staged snap channel, drop the
+`SNAP_COMMON` bridge from `start-ragd.sh`, set both variables in the `ragd` service, and run
+the smoke test with `EXPECT_RAGD=1`.
+
+## Config ownership (decided)
+
+`juju config` is the single source of truth for every setting:
+
+- The charm exposes each relevant config key as a charm option, and renders
+  `/etc/rag-cli/config.json` (`{"config": {"package": {...}, "user": {...}}}`). Charm
+  defaults go in `package`; options the operator set explicitly go in `user`, so the
+  provenance shown by `GET /1.0/config` stays meaningful.
+- The source list of keys is `../rag-snap/apps/package-config.sh` plus the keys `ragd`
+  requires at startup (`internal/api/config.go`: `chat.http.*`, `knowledge.http.*`,
+  `tika.http.*`) and the model keys (`knowledge.model.*`, `chat.model`).
+- Inside the workload, config is read-only: `rag set` and `PUT`/`DELETE /1.0/config` are
+  refused (`409`), and `GET /1.0/config` reports `writable: false`.
+- After re-rendering on `config-changed`, the charm runs `pebble signal HUP ragd`.
+- `knowledge init` cannot persist model IDs. They are reported in the operation metadata
+  (`embedding_model_id`, `rerank_model_id`, `*_persisted: false`), and the operator sets
+  them through `juju config`. See "Model IDs: `knowledge-init` action" below.
+- Secrets never go in the file. They are set as Pebble service environment variables.
+
+## Model IDs: `knowledge-init` action (decided)
+
+`knowledge init` becomes a charm action. It returns the model IDs to the operator, who then
+sets them with `juju config`. The charm never stores them itself, so `juju config` stays the
+only source of truth.
+
+```bash
+juju run rag/leader knowledge-init --wait=15m
+#   embedding-model-id: <id>
+#   rerank-model-id:    <id>
+#   next-step: juju config rag knowledge-model-embedding=<id> knowledge-model-rerank=<id>
+juju config rag knowledge-model-embedding=<id> knowledge-model-rerank=<id>
+```
+
+Why this works with rag-cli as it is (references are to `../rag-snap`):
+
+- **No startup deadlock.** `ragd` does not need the model IDs to start. It requires only
+  `chat.http.*`, `knowledge.http.*` and `tika.http.*` (`internal/api/config.go`,
+  `ResolveBackendURLs`). The charm can start `ragd` and run the action before any model
+  ID is configured.
+- **Machine-readable results.** `POST /1.0/knowledge-engine` starts an operation, and
+  `GET /1.0/operations/{id}/wait` blocks until it ends. The operation metadata carries
+  `embedding_model_id` and `rerank_model_id`, and reports them even when a later step of
+  init fails (`internal/api/handlers_engine.go`, `recordModelID`).
+- **Safe to re-run.** Init reuses existing models and rewires the pipelines to them. The
+  models live in OpenSearch and are shared by the whole cluster, so the action runs on the
+  leader only.
+
+Charm implementation notes:
+
+1. **Reaching ragd.** The charm runs `curl --unix-socket /var/lib/rag-cli/ragd/unix.socket …`
+   inside the workload container through Pebble exec. `curl` is in the rock, and Pebble
+   exec runs as root, which the socket's peer-credential check admits, so no shared volume
+   is needed. The alternative is to mount the state volume in the charm container too.
+2. **Result names.** Juju allows only lowercase letters, digits and hyphens in action result
+   keys: `embedding-model-id`, `rerank-model-id`.
+3. **Long runs.** Registering and deploying the models can take minutes. Call `/wait` with
+   a timeout, report progress with `event.log()`, and document `--wait` for `juju run`. An
+   init that fails late still returns any IDs it resolved, alongside the failure.
+4. **`next-step` result.** Return the exact `juju config` command, as the CLI does today
+   with `SuggestSetModelID`, so the operator does not copy IDs by hand.
+5. **Status.** While `knowledge-model-embedding` or `knowledge-model-rerank` is empty, set
+   Blocked with "run the knowledge-init action, then set knowledge-model-embedding and
+   knowledge-model-rerank". Until then, search and chat fail with "embedding model ID not
+   configured".
+6. **Mapping.** The `knowledge-model-embedding` and `knowledge-model-rerank` options render
+   to `knowledge.model.embedding` and `knowledge.model.rerank` in the `user` layer of
+   `config.json`, followed by `pebble signal HUP ragd`.
+
+Known cosmetic gap: the CLI's own hint after `rag knowledge init` still suggests
+`sudo rag-cli.rag set …`, which does not apply in the container. The charm path never shows
+it.
+
+## G1: config backend
+
+`ragd` calls `storage.NewConfig()`, which shells out to `snapctl get/set`. Inside
+the container there is no snapd, so startup fails. `storage.NewFileConfig` exists,
+but it is read-only, flat `key="value"`, and wired only to the CLI's `--debug` flag.
+
+Options:
+
+1. **Upstream a selectable backend in rag-snap (recommended).** For example
+   `RAG_CONFIG_BACKEND=file` with `RAG_CONFIG_FILE=/etc/rag-cli/config.yaml`: a
+   writable file backend that implements the same `storage` interface (layers
+   `package`/`user`, same flattening), selected in `NewConfig()`. The charm renders
+   the package layer, and `PUT /1.0/config` keeps working. Unit-testable without
+   snapd. The rock then drops the `SNAP_COMMON` bridge too if a `RAG_STATE_DIR`
+   variable is added at the same time.
+2. **Ship a `snapctl` shim in the rock.** A script on `PATH` that answers
+   `get`/`set`/`unset` from a JSON file. No upstream change, but it couples the rock
+   to go-snapctl's exact command lines and output format, and fails silently on drift.
+3. **Environment-only config.** Read-only, no `PUT /1.0/config`; diverges from the
+   snap's behaviour.
+
+`start-ragd.sh` checks for `RAG_CONFIG_FILE` so option 1 can land without changing
+the rock's entrypoint contract.
+
+## G4/G5: how clients reach ragd in Kubernetes
+
+ragd serves on a unix socket (peer-credential auth) and, optionally, on a
+**loopback-only** TCP listener (bearer token from `$SNAP_COMMON/ragd/ui.token`).
+Neither is reachable from another pod. Choices for the charm:
+
+- Keep ragd private to the pod. The charm container (or a sidecar) talks to it
+  over the socket on a shared volume. `api.socket.group` must name a group that
+  exists in the image and contains the client's UID. `_daemon_` is the simplest.
+- Add an opt-in, non-loopback listener upstream with token or mTLS auth, which
+  would be exposed through a Kubernetes Service/ingress. That is a security-relevant
+  change to rag-snap and needs its own review.
+
+## Tika
+
+The snap runs Tika as an opt-in daemon (`install-mode: disable`). The rock enables
+it by default so ragd has a local extractor (`tika.http.host=127.0.0.1`). If the
+charm should support an external Tika, it can stop the `tika` Pebble service.

@@ -1,0 +1,24 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(rockcraft pack *)",
+      "Bash(rockcraft clean *)",
+      "Bash(rockcraft --version)",
+      "Bash(rockcraft.skopeo *)",
+      "Bash(yq *)",
+      "Bash(shellcheck *)",
+      "Bash(bash -n *)",
+      "Bash(tests/smoke.sh *)",
+      "Bash(docker images *)",
+      "Bash(docker ps *)",
+      "Bash(docker logs *)",
+      "Bash(docker inspect *)",
+      "Bash(docker exec *)",
+      "Bash(docker run *)",
+      "Bash(docker rm *)",
+      "Bash(docker stop *)",
+      "Bash(snap info rag-cli)",
+      "Read(//home/juanpablo/Development/canonical/snaps/rag-snap/**)"
+    ]
+  }
+}

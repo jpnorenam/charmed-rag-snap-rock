@@ -1,0 +1,14 @@
+*.rock
+# Rockcraft / craft-parts working dirs
+parts/
+stage/
+prime/
+.craft/
+# Local-only working notes
+/PLAN.md
+.claude/settings.local.json
+# Editors
+.idea/
+.vscode/
+*.swp
+*~
