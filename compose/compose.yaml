@@ -1,0 +1,61 @@
+# Local integration environment: the rag-cli rock against the published
+# charmed-opensearch rock, with no Juju. See compose/README.md.
+#
+# config/config.json stands in for what the charm renders from `juju config`;
+# layers/002-dev.yaml stands in for the Pebble layer the charm pushes (secrets).
+
+name: rag-dev
+
+services:
+  opensearch:
+    image: ghcr.io/canonical/charmed-opensearch:2.19.5-24.04_edge
+    environment:
+      NODE_NAME: cm0
+      INITIAL_CM_NODES: cm0
+    ports:
+      - "127.0.0.1:9200:9200" # host access for debugging only
+    healthcheck:
+      # The rock's start.sh binds the site address (network.host: [_site_, hostname -i]),
+      # not loopback, so check through the container's own address.
+      test: ["CMD-SHELL", "curl -sf http://$$(hostname -i):9200/_cluster/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # One-shot ML Commons settings for a single node: rag-cli does not set these
+  # itself, and without them `knowledge init` cannot deploy models on a node that
+  # is not a dedicated ML node. Reuses the opensearch image for its curl.
+  opensearch-setup:
+    image: ghcr.io/canonical/charmed-opensearch:2.19.5-24.04_edge
+    depends_on:
+      opensearch:
+        condition: service_healthy
+    entrypoint: ["curl"]
+    command:
+      - -sf
+      - -XPUT
+      - http://opensearch:9200/_cluster/settings
+      - -H
+      - "Content-Type: application/json"
+      - -d
+      - '{"persistent": {"plugins.ml_commons.only_run_on_ml_node": false, "plugins.ml_commons.native_memory_threshold": 99}}'
+    restart: "no"
+
+  rag:
+    # Load it first: rockcraft.skopeo --insecure-policy copy \
+    #   oci-archive:../charmed-rag-snap_<version>_amd64.rock docker-daemon:charmed-rag-snap:<version>
+    image: charmed-rag-snap:${RAG_ROCK_VERSION:-0.0.9}
+    depends_on:
+      opensearch-setup:
+        condition: service_completed_successfully
+    volumes:
+      # Mount the directory, not the file: editors save by replacing the file, and a
+      # single-file bind mount would keep serving the old copy.
+      - ./config:/etc/rag-cli:ro
+      - ./layers/002-dev.yaml:/var/lib/pebble/default/layers/002-dev.yaml:ro
+      - rag-state:/var/lib/rag-cli
+    ports:
+      - "127.0.0.1:9998:9998" # Tika, for debugging only
+
+volumes:
+  rag-state:

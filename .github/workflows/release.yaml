@@ -4,9 +4,12 @@ name: Publish to GHCR
 # Tags: <major>-<risk> (e.g. 0-edge) and <version>-<base>_<risk> (e.g. 0.0.9-26.04_edge),
 # matching charmed-opensearch-rock.
 
+# Manual only until ragd starts in the rock (tests/smoke.sh passes with EXPECT_RAGD=1,
+# see docs/porting-gaps.md). Until then a green CI run would still publish an image
+# whose ragd cannot start. Restore the push trigger then:
+#   push:
+#     branches: [main]
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:

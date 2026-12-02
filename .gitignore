@@ -4,6 +4,8 @@ parts/
 stage/
 prime/
 .craft/
+# Compose dev layer holds secrets; only the .example is tracked
+compose/layers/002-dev.yaml
 # Local-only working notes
 /PLAN.md
 .claude/settings.local.json

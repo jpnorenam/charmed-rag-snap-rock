@@ -1,0 +1,25 @@
+{
+  "config": {
+    "package": {
+      "api": {
+        "socket": {"group": "_daemon_", "mode": "0660"}
+      },
+      "chat": {
+        "api": "openai",
+        "http": {"host": "CHANGE-ME-inference-host", "port": "443", "path": "v1", "tls": "true"},
+        "model": ""
+      },
+      "knowledge": {
+        "http": {"host": "opensearch", "port": "9200", "tls": "false"},
+        "model": {"embedding": "", "rerank": ""}
+      },
+      "tika": {
+        "http": {"host": "127.0.0.1", "port": "9998", "path": "tika", "tls": "false"}
+      },
+      "kapa": {"enabled": "false", "project": {"id": ""}},
+      "analysis": {"enabled": "false"},
+      "judge": {"enabled": "false"}
+    },
+    "user": {}
+  }
+}

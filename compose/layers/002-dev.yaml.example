@@ -1,0 +1,16 @@
+# Copy to 002-dev.yaml (gitignored) and fill in. Merges onto the rock's own layer
+# (001-rockcraft-charmed-rag-snap.yaml), the way the charm's Pebble layer will.
+# Changes need `docker compose restart rag`: Pebble reads layers at startup.
+services:
+  ragd:
+    override: merge
+    environment:
+      RAG_CONFIG_FILE: /etc/rag-cli/config.json
+      RAG_STATE_DIR: /var/lib/rag-cli
+      # The opensearch rock runs with security disabled, so these are ignored by
+      # OpenSearch, but rag-cli requires them to be set.
+      OPENSEARCH_USERNAME: admin
+      OPENSEARCH_PASSWORD: admin
+      CHAT_API_KEY: CHANGE-ME
+      # GEMINI_API_KEY: only for answer analysis / judging (both off in config.json)
+      # KAPA_API_KEY: only when kapa.enabled is true

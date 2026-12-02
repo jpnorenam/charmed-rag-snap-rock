@@ -78,9 +78,13 @@ Why this works with rag-cli as it is (references are to `../rag-snap`):
 Charm implementation notes:
 
 1. **Reaching ragd.** The charm runs `curl --unix-socket /var/lib/rag-cli/ragd/unix.socket …`
-   inside the workload container through Pebble exec. `curl` is in the rock, and Pebble
-   exec runs as root, which the socket's peer-credential check admits, so no shared volume
-   is needed. The alternative is to mount the state volume in the charm container too.
+   inside the workload container through Pebble exec. `curl` is in the rock, so no shared
+   volume is needed. Pebble runs as the rock's `run_user` (`_daemon_`, UID 584792), and so
+   does everything it execs. Verified on the published opensearch rock, whose image `USER`
+   is 584792. The socket's peer-credential check admits root and members of
+   `api.socket.group`, so the charm must render `api.socket.group=_daemon_`. The snap's
+   default `rag` group does not exist in the image. The alternative is to mount the state
+   volume in the charm container too.
 2. **Result names.** Juju allows only lowercase letters, digits and hyphens in action result
    keys: `embedding-model-id`, `rerank-model-id`.
 3. **Long runs.** Registering and deploying the models can take minutes. Call `/wait` with
@@ -130,9 +134,10 @@ ragd serves on a unix socket (peer-credential auth) and, optionally, on a
 **loopback-only** TCP listener (bearer token from `$SNAP_COMMON/ragd/ui.token`).
 Neither is reachable from another pod. Choices for the charm:
 
-- Keep ragd private to the pod. The charm container (or a sidecar) talks to it
-  over the socket on a shared volume. `api.socket.group` must name a group that
-  exists in the image and contains the client's UID. `_daemon_` is the simplest.
+- Keep ragd private to the pod. The charm talks to it through Pebble exec in the
+  workload container, or over the socket on a shared volume. Every process in the
+  rock runs as `_daemon_` (Pebble included), so `api.socket.group=_daemon_` is
+  required. The default `rag` group does not exist in the image.
 - Add an opt-in, non-loopback listener upstream with token or mTLS auth, which
   would be exposed through a Kubernetes Service/ingress. That is a security-relevant
   change to rag-snap and needs its own review.
