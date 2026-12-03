@@ -6,12 +6,12 @@ The files here stand in for what the charm will provide:
 | File | Charm equivalent |
 |------|------------------|
 | `config/config.json` | The config file the charm renders from `juju config` (read-only to rag-cli) |
-| `layers/002-dev.yaml` | The Pebble layer the charm pushes: environment and secrets for `ragd` |
+| `layers/002-dev.yaml` | The Pebble layer the charm pushes: secrets for `ragd` |
 
-> `ragd` only starts once the staged snap includes the rag-snap change
-> `add-container-runtime-support` (`RAG_CONFIG_FILE` / `RAG_STATE_DIR`). See
-> `../docs/porting-gaps.md`. Until then, Tika and OpenSearch come up and `ragd` stops
-> with a clear "no config backend" message.
+> The rock stages rag-cli from `latest/edge/container-runtime`, which carries the
+> rag-snap change `add-container-runtime-support` (`RAG_CONFIG_FILE` / `RAG_STATE_DIR`,
+> both set in the image). See `../docs/porting-gaps.md`. The UI is not reachable from
+> the host yet: ragd serves it on a loopback-only listener (gap G5).
 
 ## Setup
 

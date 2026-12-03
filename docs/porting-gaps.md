@@ -1,19 +1,19 @@
 # Snap → rock porting gaps
 
 rag-cli was written for a strictly-confined snap. These are the places where it
-assumes snapd and what the rock does about each. **G1 blocks ragd from starting at
-all**; the others shape the charm.
+assumes snapd and what the rock does about each. G1, G2 and G6 are fixed upstream
+on a branch the rock stages; the others shape the charm.
 
 Source references are to `../rag-snap` (module `github.com/jpnorenam/rag-snap`).
 
 | ID | Gap | Where | Status |
 |----|-----|-------|--------|
-| G1 | Config is read and written only through `snapctl` | `pkg/storage/config.go` `NewConfig()` hardcodes `NewSnapctlStorage()`; `cmd/ragd/main.go` | **Proposed upstream** (blocking) |
-| G2 | State paths come from `$SNAP_COMMON` | `internal/api/config.go` `ResolveSocketConfig`, `internal/api/token.go` `tokenPath` (fall back to `os.TempDir()`) | Bridged: `start-ragd.sh` exports `SNAP_COMMON=$RAG_STATE_DIR`; proposed upstream as `RAG_STATE_DIR` |
+| G1 | Config is read and written only through `snapctl` | `pkg/storage/config.go` `NewConfig()` hardcodes `NewSnapctlStorage()`; `cmd/ragd/main.go` | **Fixed upstream** (branch channel): `RAG_CONFIG_FILE` |
+| G2 | State paths come from `$SNAP_COMMON` | `internal/api/config.go` `ResolveSocketConfig`, `internal/api/token.go` `tokenPath` (fall back to `os.TempDir()`) | **Fixed upstream** (branch channel): `RAG_STATE_DIR` |
 | G3 | Package-layer keys are registered by snap hooks | `snap/hooks/install`, `snap/hooks/post-refresh`, `apps/package-config.sh` | Decided: the charm renders every key from `juju config` |
 | G4 | Unix-socket auth via `SO_PEERCRED` and group membership | `internal/api/auth.go` `userInGroup`, `api.socket.group` (default `rag`) | Open, needs a decision |
 | G5 | The TCP listener only binds loopback | `internal/api/loopback.go` `requireLoopbackHost` | Open, needs a decision |
-| G6 | `$SNAP` triggers snapctl calls | `cmd/cli/main.go` (`snapctl.Services()` when `$SNAP` is set), `cmd/cli/basic/status.go` | Mitigated: never set `SNAP` in the rock; `rag status` fix proposed upstream |
+| G6 | `$SNAP` triggers snapctl calls | `cmd/cli/main.go` (`snapctl.Services()` when `$SNAP` is set), `cmd/cli/basic/status.go` | Mitigated: never set `SNAP` in the rock; `rag status` fixed upstream (branch channel) |
 | G7 | Secrets are passed through a systemd drop-in | `snap/snapcraft.yaml` `ragd` comment | Rock: Pebble service `environment`, set by the charm |
 | G8 | `elasticdump` is found under `$SNAP/usr/bin` | `cmd/cli/basic/knowledge/export.go` `findElasticdump` | OK: falls back to `PATH`, and the snap stages it to `/usr/bin` |
 | G9 | Version reported from `$SNAP_VERSION` | `internal/buildinfo/buildinfo.go` | Bridged: `start-ragd.sh` sets a default |
@@ -22,11 +22,16 @@ Source references are to `../rag-snap` (module `github.com/jpnorenam/rag-snap`).
 
 G1, G2 and G6 are addressed by the OpenSpec change `add-container-runtime-support` on the
 rag-snap branch `feat/container-runtime` (`../rag-snap/openspec/changes/add-container-runtime-support/`).
-It is implemented there (commit `55f141d`) but not yet merged. It follows option 1 below, as a
-**read-only** store. `RAG_CONFIG_FILE` selects a JSON file store that rag-cli never writes,
-and `RAG_STATE_DIR` sets the state directory. Once it ships in the staged snap channel, drop the
-`SNAP_COMMON` bridge from `start-ragd.sh`, set both variables in the `ragd` service, and run
-the smoke test with `EXPECT_RAGD=1`.
+It is implemented there (commit `55f141d`, version bump `ac2de62`) and published to the branch
+channel `rag-cli/latest/edge/container-runtime` (0.0.10), which the rock stages. It is not merged
+into `main` yet. It follows option 1 below, as a **read-only** store. `RAG_CONFIG_FILE` selects a
+JSON file store that rag-cli never writes, and `RAG_STATE_DIR` sets the state directory.
+
+In the rock, both variables are set in the image environment (`rockcraft.yaml`), so `ragd` and
+an exec'd `rag` CLI see the same config. The `SNAP_COMMON` bridge is gone from `start-ragd.sh`.
+`tests/smoke.sh` checks that `ragd` serves on its socket and that `GET /1.0/config` reports
+`writable: false`. When the branch merges and reaches `latest/edge`, switch `stage-snaps` back
+to that channel.
 
 ## Config ownership (decided)
 
@@ -112,21 +117,21 @@ but it is read-only, flat `key="value"`, and wired only to the CLI's `--debug` f
 
 Options:
 
-1. **Upstream a selectable backend in rag-snap (recommended).** For example
-   `RAG_CONFIG_BACKEND=file` with `RAG_CONFIG_FILE=/etc/rag-cli/config.yaml`: a
-   writable file backend that implements the same `storage` interface (layers
-   `package`/`user`, same flattening), selected in `NewConfig()`. The charm renders
-   the package layer, and `PUT /1.0/config` keeps working. Unit-testable without
-   snapd. The rock then drops the `SNAP_COMMON` bridge too if a `RAG_STATE_DIR`
-   variable is added at the same time.
+1. **Upstream a selectable backend in rag-snap (chosen).** `RAG_CONFIG_FILE` selects
+   a file backend that implements the same `storage` interface (layers
+   `package`/`user`, same flattening) in `NewConfig()`. It is **read-only**: the charm
+   renders the whole file and `PUT`/`DELETE /1.0/config` are refused, so `juju config`
+   stays the single source of truth (see "Config ownership"). Unit-testable without
+   snapd. `RAG_STATE_DIR` was added at the same time, replacing the `SNAP_COMMON`
+   bridge.
 2. **Ship a `snapctl` shim in the rock.** A script on `PATH` that answers
    `get`/`set`/`unset` from a JSON file. No upstream change, but it couples the rock
    to go-snapctl's exact command lines and output format, and fails silently on drift.
 3. **Environment-only config.** Read-only, no `PUT /1.0/config`; diverges from the
    snap's behaviour.
 
-`start-ragd.sh` checks for `RAG_CONFIG_FILE` so option 1 can land without changing
-the rock's entrypoint contract.
+`start-ragd.sh` exits with a clear message while `RAG_CONFIG_FILE` is missing, which
+is the expected state until the charm has rendered it.
 
 ## G4/G5: how clients reach ragd in Kubernetes
 

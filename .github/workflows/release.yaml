@@ -1,12 +1,12 @@
 name: Publish to GHCR
 
 # Publishes only after CI (build, scan, smoke test) passes.
-# Tags: <major>-<risk> (e.g. 0-edge) and <version>-<base>_<risk> (e.g. 0.0.9-26.04_edge),
+# Tags: <major>-<risk> (e.g. 0-edge) and <version>-<base>_<risk> (e.g. 0.0.10-26.04_edge),
 # matching charmed-opensearch-rock.
 
-# Manual only until ragd starts in the rock (tests/smoke.sh passes with EXPECT_RAGD=1,
-# see docs/porting-gaps.md). Until then a green CI run would still publish an image
-# whose ragd cannot start. Restore the push trigger then:
+# Manual only while the rock stages rag-cli from the branch channel
+# latest/edge/container-runtime (see docs/porting-gaps.md, "Upstream change"). Restore
+# the push trigger once stage-snaps is back on latest/edge:
 #   push:
 #     branches: [main]
 on:

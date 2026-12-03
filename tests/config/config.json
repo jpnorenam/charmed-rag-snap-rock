@@ -1,0 +1,22 @@
+{
+  "config": {
+    "package": {
+      "api": {
+        "socket": {"group": "_daemon_", "mode": "0660"}
+      },
+      "chat": {
+        "api": "openai",
+        "http": {"host": "127.0.0.1", "port": "1", "path": "v1", "tls": "false"},
+        "model": ""
+      },
+      "knowledge": {
+        "http": {"host": "127.0.0.1", "port": "1", "tls": "false"},
+        "model": {"embedding": "", "rerank": ""}
+      },
+      "tika": {
+        "http": {"host": "127.0.0.1", "port": "9998", "path": "tika", "tls": "false"}
+      }
+    },
+    "user": {}
+  }
+}
