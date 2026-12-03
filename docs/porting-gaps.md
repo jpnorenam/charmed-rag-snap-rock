@@ -143,6 +143,10 @@ Neither is reachable from another pod. Choices for the charm:
   workload container, or over the socket on a shared volume. Every process in the
   rock runs as `_daemon_` (Pebble included), so `api.socket.group=_daemon_` is
   required. The default `rag` group does not exist in the image.
+- For local testing only, `compose/` reaches the UI with a socat forwarder in the
+  `rag` container's network namespace, relaying to the loopback listener. In
+  Kubernetes the equivalent would be a sidecar, which still bypasses the intent of
+  the loopback-only guard. It does not settle this decision.
 - Add an opt-in, non-loopback listener upstream with token or mTLS auth, which
   would be exposed through a Kubernetes Service/ingress. That is a security-relevant
   change to rag-snap and needs its own review.
