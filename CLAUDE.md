@@ -168,6 +168,8 @@ These are tracked in `docs/porting-gaps.md`. Do not settle them silently in code
    is not merged into rag-snap `main` or published to `latest/edge` yet.
 2. G4/G5: how the charm, and anything else in the cluster, reaches ragd: a shared
    socket volume, or a new non-loopback listener upstream.
-3. The rock name (`charmed-rag-snap`, after this repo; the snap is `rag-cli`) and
-   the GHCR namespace.
+3. The rock name (`charmed-rag-snap`, after this repo; the snap is `rag-cli`). The
+   GHCR namespace is decided: `ghcr.io/jpnorenam`, the repo owner, because the
+   release workflow's `GITHUB_TOKEN` can push only there. Moving to an org means
+   transferring the repo.
 4. The licence of the packaging metadata. rag-cli itself is GPL-3.0.
