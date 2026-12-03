@@ -42,9 +42,9 @@ services:
     restart: "no"
 
   rag:
-    # Load it first: rockcraft.skopeo --insecure-policy copy \
-    #   oci-archive:../charmed-rag-snap_<version>_amd64.rock docker-daemon:charmed-rag-snap:<version>
-    image: charmed-rag-snap:${RAG_ROCK_VERSION:-0.0.10}
+    # The published edge image by default. To test a local pack instead, load it
+    # and set RAG_ROCK_IMAGE (see README, "Testing a local build").
+    image: ${RAG_ROCK_IMAGE:-ghcr.io/jpnorenam/charmed-rag-snap:0-edge}
     depends_on:
       opensearch-setup:
         condition: service_completed_successfully

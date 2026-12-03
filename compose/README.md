@@ -14,10 +14,33 @@ The files here stand in for what the charm will provide:
 
 ## Setup
 
+The `rag` service runs the published edge image,
+`ghcr.io/jpnorenam/charmed-rag-snap:0-edge`, so you need only Docker: no Rockcraft
+or LXD.
+
 ```bash
 sudo sysctl -w vm.max_map_count=262144          # OpenSearch requirement
 
-# Build and load the rag rock (from the repo root).
+cd compose
+cp layers/002-dev.yaml.example layers/002-dev.yaml   # then fill in CHAT_API_KEY
+# Edit config/config.json: set the chat.http.* block for your inference backend.
+chmod 644 config/config.json layers/002-dev.yaml     # readable by _daemon_ (584792)
+
+docker compose pull
+docker compose up -d
+docker compose exec rag pebble services
+```
+
+`0-edge` moves with each release. Run `docker compose pull` again to update, or pin
+an exact tag such as `0.0.10-26.04_edge` with `RAG_ROCK_IMAGE`.
+
+### Testing a local build
+
+To try changes to the rock before they are published, pack and load it, then point
+compose at the local image:
+
+```bash
+# From the repo root.
 rockcraft pack
 version="$(yq .version rockcraft.yaml)"
 rockcraft.skopeo --insecure-policy copy \
@@ -25,12 +48,7 @@ rockcraft.skopeo --insecure-policy copy \
   docker-daemon:charmed-rag-snap:${version}
 
 cd compose
-cp layers/002-dev.yaml.example layers/002-dev.yaml   # then fill in CHAT_API_KEY
-# Edit config/config.json: set the chat.http.* block for your inference backend.
-chmod 644 config/config.json layers/002-dev.yaml     # readable by _daemon_ (584792)
-
-RAG_ROCK_VERSION=${version} docker compose up -d
-docker compose exec rag pebble services
+RAG_ROCK_IMAGE=charmed-rag-snap:${version} docker compose up -d
 ```
 
 ## Day-to-day
