@@ -1,9 +1,7 @@
 # Copyright 2026 Canonical Ltd.
 # See licenses/ for licensing details.
 #
-# DRAFT — not yet packed or run. See CLAUDE.md "Status" and docs/porting-gaps.md:
-# ragd still reads its configuration through snapctl, which does not exist in a
-# container, so the ragd service cannot start until gap G1 is resolved upstream.
+# See CLAUDE.md "Status" and docs/porting-gaps.md for what is verified so far.
 name: charmed-rag-snap
 # Match the snap's base (rag-cli is built on core26). Staged binaries from the snap
 # (the JDK in particular) are linked against 26.04 libraries.
@@ -11,7 +9,7 @@ base: ubuntu@26.04
 license: GPL-3.0 # rag-cli is GPL-3.0; confirm the licence for the packaging itself
 
 # Keep in step with `version:` in rag-snap/snap/snapcraft.yaml for the staged channel.
-version: "0.0.9"
+version: "0.0.10"
 
 summary: Charmed rag-cli rock (OCI image)
 description: |
@@ -28,9 +26,12 @@ run_user: _daemon_
 
 environment:
   RAG_HOME: /opt/rag-cli
-  # Persistent state (unix socket, UI token, prompts.json, chat store). Mount a
-  # volume here in Kubernetes.
+  # Persistent state (unix socket, UI token, prompt and chat stores). Mount a
+  # volume here in Kubernetes. Read by rag-cli (pkg/paths), ahead of $SNAP_COMMON.
   RAG_STATE_DIR: /var/lib/rag-cli
+  # Selects rag-cli's read-only file config store instead of snapctl
+  # (pkg/storage). The charm renders this file from `juju config`.
+  RAG_CONFIG_FILE: /etc/rag-cli/config.json
   JAVA_HOME: /usr/lib/jvm/java-21-openjdk-amd64
   PATH: /opt/rag-cli/bin:/usr/lib/jvm/java-21-openjdk-amd64/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
   # NEVER set SNAP here: cmd/cli/main.go calls snapctl whenever $SNAP is non-empty.
@@ -56,7 +57,7 @@ parts:
     # Channel only: stage-snaps cannot pin a revision. Record what was staged in
     # usr/share/rocks (below) so a build can be traced back to a snap revision.
     stage-snaps:
-      - rag-cli/latest/edge
+      - rag-cli/latest/edge/container-runtime
     stage-packages:
       - base-files
       - ca-certificates
@@ -66,9 +67,21 @@ parts:
       # and the nil plugin does not reconcile that for us.
       bin/cli: opt/rag-cli/bin/rag
       bin/ragd: opt/rag-cli/bin/ragd
+    # Rockcraft rewrites the snap's bin/ to usr/bin/ when staging it, so the snap's
+    # shell wrappers land in usr/bin/. The rock replaces them with scripts/.
     stage:
-      - -bin # snap shell wrappers (tika-start.sh, chat.sh, ...) are replaced by scripts/
-      - -meta
+      - -bin # the snap's bin -> usr/bin symlink; the base provides its own
+      - -usr/bin/chat.sh
+      - -usr/bin/completion.bash
+      - -usr/bin/package-config.sh
+      - -usr/bin/tika-start.sh
+      # yq is staged by rag-snap for its shell scripts; rag-cli never runs it.
+      - -usr/bin/yq
+      # Snap metadata: meta.<snap> for each staged snap, and snap.<snap> for yq.
+      # snap.rag-cli is kept until prime, which copies its manifests (below).
+      - -meta.rag-cli
+      - -meta.yq
+      - -snap.yq
     override-prime: |
       craftctl default
 
@@ -76,9 +89,9 @@ parts:
       rocks=usr/share/rocks
       mkdir -p "${rocks}"
       dpkg-query -f '${db:Status-Abbrev},${binary:Package},${Version},${source:Package},${Source:Version}\n' -W > "${rocks}/dpkg.query"
-      # TODO(verify on first pack): the directory name Rockcraft uses for staged snap metadata.
-      cp snap.rag-cli/manifest.yaml "${rocks}/" || true
-      cp snap.rag-cli/snapcraft.yaml "${rocks}/" || true
+      # The only record of which snap revision was staged: fail the build if missing.
+      cp snap.rag-cli/manifest.yaml snap.rag-cli/snapcraft.yaml "${rocks}/"
+      rm -rf snap.rag-cli
 
   state-dirs:
     plugin: nil

@@ -2,7 +2,8 @@
   "config": {
     "package": {
       "api": {
-        "socket": {"group": "_daemon_", "mode": "0660"}
+        "socket": {"group": "_daemon_", "mode": "0660"},
+        "loopback": {"enabled": "true", "address": "127.0.0.1:8081"}
       },
       "chat": {
         "api": "openai",

@@ -24,8 +24,8 @@ Run from the repository root.
      oci-archive:charmed-rag-snap_${version}_amd64.rock \
      docker-daemon:charmed-rag-snap:${version}
    ```
-4. **Smoke test.** `tests/smoke.sh`. Add `EXPECT_RAGD=1` only once gap G1 in
-   `docs/porting-gaps.md` is resolved.
+4. **Smoke test.** `tests/smoke.sh`. It mounts `tests/config/` as the rendered
+   config and checks Tika, `rag --version` and ragd on its socket.
 5. **Inspect a running container.**
    ```bash
    docker run -d --name rag-dev charmed-rag-snap:${version}

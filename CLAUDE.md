@@ -14,22 +14,46 @@ snap. The rock is the workload for a future Juju Kubernetes charm. It runs two
 - **`tika`**: Apache Tika server, for document text extraction on `:9998`.
 
 There is no application source code here. The binaries are staged from the
-published snap (`stage-snaps: rag-cli/latest/edge`), following the same pattern as
-[charmed-opensearch-rock](https://github.com/canonical/charmed-opensearch-rock).
+published snap (`stage-snaps: rag-cli/latest/edge/container-runtime`), following the
+same pattern as [charmed-opensearch-rock](https://github.com/canonical/charmed-opensearch-rock).
 
-## Status: scaffold, never packed
+## Status: packs, ragd and Tika run
 
-`rockcraft.yaml`, the scripts and the CI workflows are a **first draft that has not
-been packed or run yet**. Treat every path in them as a hypothesis until a
-`rockcraft pack` and `tests/smoke.sh` confirm it. In particular:
+The rock packs (Rockcraft 1.22.1, `ubuntu@26.04`, about 1.33 GB) and `tests/smoke.sh`
+passes: Tika answers, and `ragd` serves on its socket from the read-only file config.
+The CI workflows have not run yet.
 
-- **ragd cannot start yet.** It reads config only through `snapctl` (gap G1 in
-  `docs/porting-gaps.md`). `start-ragd.sh` exits with a clear message until that
-  is resolved. The smoke test skips ragd checks unless `EXPECT_RAGD=1`.
-- The layout of the staged snap inside the rock is unverified: `bin/cli`,
-  `bin/ragd`, `opt/tika/tika-server.jar`, `usr/lib/jvm/java-21-openjdk-amd64`,
-  `usr/bin/elasticdump`, and the `snap.rag-cli/` metadata directory. Inspect the
-  prime directory on the first pack and fix `rockcraft.yaml` to match.
+- **Staged from a branch channel.** `rag-cli/latest/edge/container-runtime` carries
+  rag-snap `feat/container-runtime` (`RAG_CONFIG_FILE`, `RAG_STATE_DIR`; gaps G1, G2,
+  G6). When that branch merges and reaches `latest/edge`, switch `stage-snaps` back.
+  The branch snap must be published with build info (`snap/manifest.yaml`), or the
+  pack fails on purpose at the manifest copy.
+- **Not yet reachable from outside the pod.** ragd listens on its unix socket, and
+  its TCP listener (which also serves the UI) binds loopback only. That is gap G4/G5,
+  still open.
+- **Verified layout** of the staged snap: `/opt/rag-cli/bin/{rag,ragd}`,
+  `/opt/tika/tika-server.jar`, `/usr/lib/jvm/java-21-openjdk-amd64`,
+  `/usr/bin/elasticdump`, `/usr/bin/curl`, the `snap.rag-cli/` metadata directory, and
+  the Pebble layer `001-rockcraft-charmed-rag-snap.yaml`. Processes run as UID 584792.
+- **How Rockcraft stages a snap:** the snap's `bin/` becomes `usr/bin/` (usrmerge),
+  so its shell wrappers land in `usr/bin/`. `organize` still accepts `bin/<file>`
+  through the `bin -> usr/bin` symlink. Snap metadata lands at the root as
+  `meta.<snap>/` and `snap.<snap>/`, one pair for each staged snap, including the
+  `yq` snap that rag-snap stages.
+
+### Host setup for packing
+
+On a host that also runs Docker, Docker's `FORWARD DROP` policy blocks internet
+access from the LXD build instance. The pack then fails pulling the base image
+(i/o timeout to `public.ecr.aws`). Allow `lxdbr0` through the `DOCKER-USER` chain:
+
+```bash
+sudo iptables -I DOCKER-USER -i lxdbr0 -j ACCEPT
+sudo iptables -I DOCKER-USER -o lxdbr0 -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+```
+
+These rules are lost on reboot unless you persist them. `tests/smoke.sh` also needs
+`yq` on the host (`sudo snap install yq`).
 
 Read `docs/porting-gaps.md` before changing anything about how ragd is configured,
 started or reached.
@@ -74,14 +98,18 @@ pack → load → run → inspect loop.
 
 - `rockcraft.yaml` defines three parts:
   - `rag-cli-snap` stages the snap, moves its binaries to `/opt/rag-cli/bin/`
-    (`rag`, `ragd`), drops the snap's shell wrappers and `meta/`, and writes the
-    security manifests to `/usr/share/rocks/`.
+    (`rag`, `ragd`), drops the snap's shell wrappers from `usr/bin/`, the
+    `yq` binary and the snap metadata directories, and writes the security
+    manifests to `/usr/share/rocks/`. Copying the manifests fails the build if
+    they are missing. When rag-snap adds a wrapper under `apps/` or stages
+    another snap, add it to the `stage` filter.
   - `state-dirs` creates `/var/lib/rag-cli` (state) and `/etc/rag-cli` (config),
     owned by 584792.
   - `entry` installs `scripts/` to `/usr/bin/`.
 - `scripts/start-ragd.sh` and `scripts/start-tika.sh` are the Pebble entrypoints.
   They replace the snap's `apps/*.sh`.
-- `tests/smoke.sh` is the post-pack check, used locally and in CI.
+- `tests/smoke.sh` is the post-pack check, used locally and in CI. It mounts
+  `tests/config/` as `/etc/rag-cli`, standing in for the config the charm renders.
 - `docs/porting-gaps.md` lists every snapd assumption in rag-cli and how the rock
   handles it.
 - `.github/workflows/`: `ci.yaml` (build, Trivy scan and SBOM, smoke test) and
@@ -91,9 +119,10 @@ pack → load → run → inspect loop.
 ## Rules for this rock
 
 - **Never set `SNAP` in the image environment.** rag-cli treats a non-empty `$SNAP`
-  as "inside a snap" and calls `snapctl`. Setting `SNAP_COMMON`/`SNAP_VERSION`
-  inside `start-ragd.sh` is a deliberate, documented bridge (G2, G9). Don't add more
-  `SNAP_*` variables without recording them in `docs/porting-gaps.md`.
+  as "inside a snap" and calls `snapctl`. Setting `SNAP_VERSION` inside
+  `start-ragd.sh` is a deliberate, documented bridge (G9). Don't add more `SNAP_*`
+  variables without recording them in `docs/porting-gaps.md`. Config and state use
+  `RAG_CONFIG_FILE` and `RAG_STATE_DIR`, set in the image environment.
 - **Base matches the snap.** rag-cli is `core26`, so the rock is `ubuntu@26.04`.
   The staged JDK and other debs inside the snap link against that release. If the
   snap's base changes, change the rock's base in the same PR.
@@ -134,10 +163,13 @@ These are tracked in `docs/porting-gaps.md`. Do not settle them silently in code
 1. G1: the config backend for ragd outside snapd. This is decided: a read-only file
    store rendered by the charm from `juju config`. It is proposed upstream in rag-snap on
    the branch `feat/container-runtime`, as the OpenSpec change
-   `add-container-runtime-support`. It is implemented and pushed (commit `55f141d`), but
-   not merged or published to the snap channel yet.
+   `add-container-runtime-support`. It is implemented (commit `55f141d`) and published to
+   the branch channel `rag-cli/latest/edge/container-runtime`, which the rock stages. It
+   is not merged into rag-snap `main` or published to `latest/edge` yet.
 2. G4/G5: how the charm, and anything else in the cluster, reaches ragd: a shared
    socket volume, or a new non-loopback listener upstream.
-3. The rock name (`charmed-rag-snap`, after this repo; the snap is `rag-cli`) and
-   the GHCR namespace.
+3. The rock name (`charmed-rag-snap`, after this repo; the snap is `rag-cli`). The
+   GHCR namespace is decided: `ghcr.io/jpnorenam`, the repo owner, because the
+   release workflow's `GITHUB_TOKEN` can push only there. Moving to an org means
+   transferring the repo.
 4. The licence of the packaging metadata. rag-cli itself is GPL-3.0.

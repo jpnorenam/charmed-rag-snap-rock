@@ -42,9 +42,9 @@ services:
     restart: "no"
 
   rag:
-    # Load it first: rockcraft.skopeo --insecure-policy copy \
-    #   oci-archive:../charmed-rag-snap_<version>_amd64.rock docker-daemon:charmed-rag-snap:<version>
-    image: charmed-rag-snap:${RAG_ROCK_VERSION:-0.0.9}
+    # The published edge image by default. To test a local pack instead, load it
+    # and set RAG_ROCK_IMAGE (see README, "Testing a local build").
+    image: ${RAG_ROCK_IMAGE:-ghcr.io/jpnorenam/charmed-rag-snap:0-edge}
     depends_on:
       opensearch-setup:
         condition: service_completed_successfully
@@ -56,6 +56,22 @@ services:
       - rag-state:/var/lib/rag-cli
     ports:
       - "127.0.0.1:9998:9998" # Tika, for debugging only
+      # Browser UI, through ui-proxy below. Ports of a shared network namespace are
+      # published on its owner, this service.
+      - "127.0.0.1:8080:8080"
+
+  # Dev only: forwards the rag container's eth0:8080 to ragd's loopback listener
+  # (127.0.0.1:8081, api.loopback.address in config.json). ragd refuses to bind a
+  # non-loopback address (porting gap G5), so a forwarder in the same network
+  # namespace is the only way in from outside. ragd still requires its token
+  # (see README). This does not settle G4/G5 for the charm.
+  ui-proxy:
+    image: alpine/socat:1.8.0.3
+    network_mode: service:rag
+    depends_on:
+      - rag
+    command: ["TCP-LISTEN:8080,fork,reuseaddr", "TCP:127.0.0.1:8081"]
+    restart: unless-stopped
 
 volumes:
   rag-state:

@@ -5,8 +5,6 @@ services:
   ragd:
     override: merge
     environment:
-      RAG_CONFIG_FILE: /etc/rag-cli/config.json
-      RAG_STATE_DIR: /var/lib/rag-cli
       # The opensearch rock runs with security disabled, so these are ignored by
       # OpenSearch, but rag-cli requires them to be set.
       OPENSEARCH_USERNAME: admin
