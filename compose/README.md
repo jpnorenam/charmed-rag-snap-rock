@@ -161,6 +161,9 @@ authority. The IdP's login page accepts any username:
 | `admin` | `rag-admins` (= `auth.admin.groups`) | Signed in; the header shows "Admin" and *Sign out* |
 | anything else | `rag-users` | `403`: the account is not authorized for this instance |
 
+With the OpenFGA overlay (next section), `alice` (`rag-docs`) and `bob` (`rag-sales`)
+are also defined, and non-admins are admitted: what they see depends on their grants.
+
 The groups come from `oidc/idp.json`. *Sign out* goes through the IdP's end-session
 endpoint and back to its login page.
 
@@ -189,6 +192,57 @@ curl -sk -H "Authorization: Bearer $token" https://localhost:8443/1.0 | jq .meta
   registers the client with JWT access tokens and the redirect and post-logout URIs, and
   injects `OIDC_CLIENT_SECRET` and `RAG_SESSION_KEY` from Juju secrets. See
   `../rag-snap/docs/usage.md`, "Remote access and OIDC".
+
+## Authorization with OpenFGA
+
+`compose.openfga.yaml` stacks on the OIDC overlay and adds
+[OpenFGA](https://openfga.dev) authorization: teams, per-knowledge-base grants and
+instance roles (rag-cli with OpenFGA support; see "Teams and permissions" in
+`../rag-snap/docs/usage.md`). It runs Canonical's OpenFGA rock
+(`ghcr.io/canonical/openfga:1.14.2`), the workload of the `openfga-k8s` charm, with an
+in-memory datastore and a preshared key.
+
+`openfga/setup.sh` does what the charm's `openfga` relation does, then starts the stack:
+
+```bash
+cd compose
+RAG_ROCK_IMAGE=charmed-rag-snap:<version> openfga/setup.sh
+```
+
+It generates the key once (`openfga/openfga.env`) and the Pebble layer that hands it to
+ragd as `OPENFGA_API_TOKEN` (`openfga/004-openfga.yaml`). It creates the `rag-cli` store,
+or reuses it, and renders `openfga/config/config.json`: `config/config.json` merged with
+`oidc/remote.json`, `auth.openfga.api.url` and `auth.openfga.store.id`. Then it recreates
+ragd and checks that the remote listener reports `"authorization": "openfga"`. All three
+generated files are untracked; the layer is world-readable because ragd's Pebble runs as
+UID 584792, which is acceptable only for this loopback-only dev key.
+
+Run the script again after OpenFGA restarts, because the in-memory datastore loses the
+store, and after editing `config/config.json` or `oidc/remote.json`. Until then ragd
+fails closed: non-admin requests get `503`.
+
+OpenFGA's HTTP API is published on `127.0.0.1:18088` for debugging, for example with the
+[fga CLI](https://github.com/openfga/cli):
+
+```bash
+key=$(sed -n 's/^OPENFGA_AUTHN_PRESHARED_KEYS=//p' openfga/openfga.env)
+store=$(jq -r .config.package.auth.openfga.store.id openfga/config/config.json)
+docker run --rm --network host openfga/cli:v0.9.0 tuple read \
+  --api-url http://127.0.0.1:18088 --api-token "$key" --store-id "$store"
+```
+
+### Trying teams
+
+Sign in as `admin` at <https://localhost:8443/>, open **Teams** and create a team `docs`
+with maintainer `group:rag-docs`. Sign in as `alice` in another browser profile: she
+maintains `docs`, can create knowledge bases in it and grant access to them. `bob`
+sees none of them until someone grants `viewer` to `group:rag-sales` or `team:<his team>`.
+Administrators assign the existing knowledge bases, created before authorization, from
+the Teams page ("Unassigned knowledge bases").
+
+Stopping OpenFGA (`docker compose ... stop openfga`) shows the fail-closed behaviour:
+non-admins get `503`. Administrators can still list knowledge bases, but team views and anything that writes grants
+(creating a team or a knowledge base) get `503` too; the socket is unaffected.
 
 ## Notes
 

@@ -149,7 +149,7 @@ Neither is reachable from another pod. Choices for the charm:
   the loopback-only guard. It does not settle this decision.
 - Add an opt-in, non-loopback listener upstream, exposed through a Kubernetes
   Service/ingress. **Chosen:** the rag-snap OpenSpec change `add-oidc-authentication`
-  (`../rag-snap/openspec/changes/add-oidc-authentication/`) adds a remote listener
+  (`../rag-snap/openspec/changes/archive/2026-12-16-add-oidc-authentication/`) adds a remote listener
   authenticated by OIDC (bearer JWTs for API clients, an authorization-code login with
   an encrypted session cookie for the UI), following LXD. It is implemented on the
   rag-snap branch `feat/container-runtime` (commit `d0e8530`) and published to the
@@ -180,6 +180,45 @@ The charm will:
 `docs/usage.md` in rag-snap ("Remote access and OIDC") documents every key.
 `compose/compose.oidc.yaml` runs the listener locally behind a TLS proxy, against a mock
 IdP (see `compose/README.md`, "Remote access with OIDC").
+
+### Authorization: the `openfga` relation
+
+Without OpenFGA the remote listener admits administrators only (`auth.admin.groups`).
+rag-snap's OpenSpec change `add-openfga-authorization` (branch `feat/container-runtime`,
+not yet published to the branch channel) adds teams, per-knowledge-base grants and
+instance roles, checked against an [OpenFGA](https://openfga.dev) store. ragd writes its
+own authorization model into the store at startup and pins its ID, so the charm only
+supplies the store. Missing inputs fail closed: the remote listener is not started and
+`GET /1.0/status` says why.
+
+The charm relates to `openfga-k8s` over `openfga`, with the requirer side of
+`charms.openfga_k8s.v1.openfga` (`OpenFGARequires(self, store_name="rag-cli")`). The
+provider creates the store and answers with:
+
+| Relation data (`OpenfgaProviderAppData`) | Rendered as |
+|------------------------------------------|-------------|
+| `http_api_url` | `auth.openfga.api.url` (package scope, in `/etc/rag-cli/config.json`) |
+| `store_id` | `auth.openfga.store.id` (package scope) |
+| `token_secret_id` → secret field `token` | `OPENFGA_API_TOKEN` in the Pebble layer `environment` (never in the config file) |
+| `grpc_api_url` | unused: ragd speaks HTTP |
+
+The charm should:
+
+- render the two keys and restart ragd on `openfga_store_created` and on relation
+  changes; on `openfga_store_removed`, drop them, which returns the listener to
+  admin-only;
+- read the token with `get_store_info()` and pass it through the layer, like
+  `OIDC_CLIENT_SECRET`;
+- keep `auth.openfga.*` out of rag-snap's package-config script, which never registers
+  these keys;
+- offer adopting existing knowledge bases as an action (assign a base to a team, the
+  same call as `PUT /1.0/knowledge/{name}/team`).
+
+ragd has been tested against the `ghcr.io/canonical/openfga` rock at 1.10.1 (what
+`openfga-k8s` deploys today) and 1.14.2. `compose/compose.openfga.yaml` runs the
+1.14.2 rock locally, and `compose/openfga/setup.sh` does the provider's part (see
+`compose/README.md`, "Authorization with OpenFGA"). `docs/usage.md` in rag-snap
+("Teams and permissions") documents the roles.
 
 ## Tika
 

@@ -17,6 +17,26 @@
         },
         {
           "requestParam": "subject",
+          "match": "alice",
+          "claims": {"aud": ["rag-cli"], "name": "Alice", "groups": ["rag-users", "rag-docs"]}
+        },
+        {
+          "requestParam": "username",
+          "match": "alice",
+          "claims": {"aud": ["rag-cli"], "name": "Alice", "groups": ["rag-users", "rag-docs"]}
+        },
+        {
+          "requestParam": "subject",
+          "match": "bob",
+          "claims": {"aud": ["rag-cli"], "name": "Bob", "groups": ["rag-users", "rag-sales"]}
+        },
+        {
+          "requestParam": "username",
+          "match": "bob",
+          "claims": {"aud": ["rag-cli"], "name": "Bob", "groups": ["rag-users", "rag-sales"]}
+        },
+        {
+          "requestParam": "subject",
           "match": ".*",
           "claims": {"aud": ["rag-cli"], "name": "${subject}", "groups": ["rag-users"]}
         },
