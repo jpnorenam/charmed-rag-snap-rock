@@ -1,0 +1,9 @@
+# Dev only. Merges onto the rock's Pebble layer, as the charm's layer will.
+# The mock IdP accepts any client secret, so this value is not a real secret.
+# With a real IdP the charm injects OIDC_CLIENT_SECRET (and RAG_SESSION_KEY)
+# from Juju secrets; never commit those.
+services:
+  ragd:
+    override: merge
+    environment:
+      OIDC_CLIENT_SECRET: mock-idp-accepts-anything

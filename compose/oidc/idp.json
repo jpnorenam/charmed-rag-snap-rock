@@ -1,0 +1,31 @@
+{
+  "interactiveLogin": true,
+  "rotateRefreshToken": true,
+  "tokenCallbacks": [
+    {
+      "issuerId": "default",
+      "requestMappings": [
+        {
+          "requestParam": "subject",
+          "match": "admin",
+          "claims": {"aud": ["rag-cli"], "name": "Admin", "groups": ["rag-admins"]}
+        },
+        {
+          "requestParam": "username",
+          "match": "admin",
+          "claims": {"aud": ["rag-cli"], "name": "Admin", "groups": ["rag-admins"]}
+        },
+        {
+          "requestParam": "subject",
+          "match": ".*",
+          "claims": {"aud": ["rag-cli"], "name": "${subject}", "groups": ["rag-users"]}
+        },
+        {
+          "requestParam": "username",
+          "match": ".*",
+          "claims": {"aud": ["rag-cli"], "name": "${username}", "groups": ["rag-users"]}
+        }
+      ]
+    }
+  ]
+}

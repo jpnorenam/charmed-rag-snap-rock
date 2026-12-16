@@ -11,8 +11,8 @@ Source references are to `../rag-snap` (module `github.com/jpnorenam/rag-snap`).
 | G1 | Config is read and written only through `snapctl` | `pkg/storage/config.go` `NewConfig()` hardcodes `NewSnapctlStorage()`; `cmd/ragd/main.go` | **Fixed upstream** (branch channel): `RAG_CONFIG_FILE` |
 | G2 | State paths come from `$SNAP_COMMON` | `internal/api/config.go` `ResolveSocketConfig`, `internal/api/token.go` `tokenPath` (fall back to `os.TempDir()`) | **Fixed upstream** (branch channel): `RAG_STATE_DIR` |
 | G3 | Package-layer keys are registered by snap hooks | `snap/hooks/install`, `snap/hooks/post-refresh`, `apps/package-config.sh` | Decided: the charm renders every key from `juju config` |
-| G4 | Unix-socket auth via `SO_PEERCRED` and group membership | `internal/api/auth.go` `userInGroup`, `api.socket.group` (default `rag`) | Open, needs a decision |
-| G5 | The TCP listener only binds loopback | `internal/api/loopback.go` `requireLoopbackHost` | Open, needs a decision |
+| G4 | Unix-socket auth via `SO_PEERCRED` and group membership | `internal/api/auth.go` `userInGroup`, `api.socket.group` (default `rag`) | Resolved upstream (rag-cli revision 47, `latest/edge/container-runtime`): remote OIDC listener, see below |
+| G5 | The TCP listener only binds loopback | `internal/api/loopback.go` `requireLoopbackHost` | Resolved upstream (rag-cli revision 47, `latest/edge/container-runtime`): remote OIDC listener, see below |
 | G6 | `$SNAP` triggers snapctl calls | `cmd/cli/main.go` (`snapctl.Services()` when `$SNAP` is set), `cmd/cli/basic/status.go` | Mitigated: never set `SNAP` in the rock; `rag status` fixed upstream (branch channel) |
 | G7 | Secrets are passed through a systemd drop-in | `snap/snapcraft.yaml` `ragd` comment | Rock: Pebble service `environment`, set by the charm |
 | G8 | `elasticdump` is found under `$SNAP/usr/bin` | `cmd/cli/basic/knowledge/export.go` `findElasticdump` | OK: falls back to `PATH`, and the snap stages it to `/usr/bin` |
@@ -147,9 +147,39 @@ Neither is reachable from another pod. Choices for the charm:
   `rag` container's network namespace, relaying to the loopback listener. In
   Kubernetes the equivalent would be a sidecar, which still bypasses the intent of
   the loopback-only guard. It does not settle this decision.
-- Add an opt-in, non-loopback listener upstream with token or mTLS auth, which
-  would be exposed through a Kubernetes Service/ingress. That is a security-relevant
-  change to rag-snap and needs its own review.
+- Add an opt-in, non-loopback listener upstream, exposed through a Kubernetes
+  Service/ingress. **Chosen:** the rag-snap OpenSpec change `add-oidc-authentication`
+  (`../rag-snap/openspec/changes/add-oidc-authentication/`) adds a remote listener
+  authenticated by OIDC (bearer JWTs for API clients, an authorization-code login with
+  an encrypted session cookie for the UI), following LXD. It is implemented on the
+  rag-snap branch `feat/container-runtime` (commit `d0e8530`) and published to the
+  branch channel the rock stages (`latest/edge/container-runtime`, revision 47), so
+  rocks packed from that revision have it. It is not merged into rag-snap `main` yet.
+
+### Remote listener
+
+The listener is enabled only through `RAG_CONFIG_FILE` (the snap never registers its
+keys) and fails closed: without a complete configuration it is not started, the reason
+is reported in `GET /1.0/status`, and the socket and loopback listeners keep serving.
+The charm will:
+
+- relate to an ingress that terminates TLS, and render `api.remote.enabled=true`,
+  `api.remote.address` (default `:8080`) and `api.remote.url` (the external
+  `https://` URL);
+- relate to the Identity Platform over `oauth` and render `auth.oidc.issuer` and
+  `auth.oidc.client.id`; register the client with JWT access tokens
+  (`access_token_strategy: jwt`), redirect URI `<url>/oidc/callback` and post-logout
+  redirect URI `<url>/oidc/login?logged_out=1`;
+- render `auth.admin.groups` (and optionally `auth.oidc.groups.filter`,
+  `api.remote.egress.allow`) from `juju config`;
+- pass `OIDC_CLIENT_SECRET` and, from a Juju secret, `RAG_SESSION_KEY` through the
+  Pebble layer `environment`;
+- add a NetworkPolicy restricting the remote port to the ingress, and keep OpenSearch
+  reachable from ragd only (ragd uses one service account for every user).
+
+`docs/usage.md` in rag-snap ("Remote access and OIDC") documents every key.
+`compose/compose.oidc.yaml` runs the listener locally behind a TLS proxy, against a mock
+IdP (see `compose/README.md`, "Remote access with OIDC").
 
 ## Tika
 

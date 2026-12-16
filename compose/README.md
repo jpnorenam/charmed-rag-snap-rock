@@ -122,6 +122,74 @@ knowledge-model-rerank=…` after running the charm action.
   something to your local OpenSearch. Reset the `user` layer to `{}` before
   committing other changes to the file.
 
+## Remote access with OIDC
+
+`compose.oidc.yaml` is an overlay that turns on ragd's remote listener (rag-cli
+`latest/edge/container-runtime` revision 47 or later) the way the charm will, with
+stand-ins for the charm's two relations:
+
+| Service | Stands in for |
+|---------|---------------|
+| `caddy` | The Kubernetes ingress: terminates TLS at `https://localhost:8443` and proxies to ragd's remote listener (`:8090`) |
+| `idp` | The Identity Platform: [mock-oauth2-server](https://github.com/navikt/mock-oauth2-server), issuer `http://localhost:8180/default` |
+
+ragd reads `oidc/config/config.json`, which is `config/config.json` merged with
+`oidc/remote.json` (the `api.remote.*` and `auth.*` keys). Regenerate it after editing
+either file:
+
+```bash
+cd compose
+mkdir -p oidc/config
+jq -s '.[0] * .[1]' config/config.json oidc/remote.json > oidc/config/config.json
+chmod 644 oidc/config/config.json
+
+docker compose -f compose.yaml -f compose.oidc.yaml up -d
+docker compose exec rag curl -s --unix-socket /var/lib/rag-cli/ragd/unix.socket \
+  http://ragd/1.0/status | jq .metadata.ragd.listeners.remote   # running, oidc "ready"
+```
+
+`oidc/003-oidc.yaml` adds `OIDC_CLIENT_SECRET` to ragd's Pebble layer. The mock IdP
+accepts any secret, so the committed value is a placeholder, not a credential.
+
+### Signing in
+
+Open <https://localhost:8443/>. The browser warns once about Caddy's local certificate
+authority. The IdP's login page accepts any username:
+
+| Username | Groups | Result |
+|----------|--------|--------|
+| `admin` | `rag-admins` (= `auth.admin.groups`) | Signed in; the header shows "Admin" and *Sign out* |
+| anything else | `rag-users` | `403`: the account is not authorized for this instance |
+
+The groups come from `oidc/idp.json`. *Sign out* goes through the IdP's end-session
+endpoint and back to its login page.
+
+### Bearer tokens
+
+API clients send a JWT access token. Get one from the IdP with the password grant:
+
+```bash
+token=$(curl -s -d grant_type=password -d username=admin -d password=x \
+  -d client_id=rag-cli -d client_secret=x -d scope=openid \
+  http://localhost:8180/default/token | jq -r .access_token)
+curl -sk -H "Authorization: Bearer $token" https://localhost:8443/1.0 | jq .metadata.identity
+```
+
+### Why it is wired this way
+
+- **One issuer URL for the browser and ragd.** The mock IdP derives its issuer from the
+  request host, and ragd checks that discovery reports the configured issuer. The `idp`
+  service therefore shares the `rag` container's network namespace (like `ui-proxy`):
+  ragd reaches it on loopback and the browser through the published port, both as
+  `localhost:8180`.
+- **TLS only in front of ragd.** ragd refuses a non-`https://` `api.remote.url`, and its
+  session cookie is `Secure`, so Caddy terminates TLS. The IdP stays plain HTTP: ragd
+  would not trust Caddy's local CA for discovery and token calls.
+- **Not a production topology.** A real deployment uses the Identity Platform (Hydra),
+  registers the client with JWT access tokens and the redirect and post-logout URIs, and
+  injects `OIDC_CLIENT_SECRET` and `RAG_SESSION_KEY` from Juju secrets. See
+  `../rag-snap/docs/usage.md`, "Remote access and OIDC".
+
 ## Notes
 
 - **Socket access.** Pebble, `docker compose exec` and the charm's Pebble exec all run as

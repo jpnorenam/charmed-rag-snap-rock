@@ -1,0 +1,20 @@
+{
+  "config": {
+    "package": {
+      "api": {
+        "remote": {
+          "enabled": "true",
+          "address": ":8090",
+          "url": "https://localhost:8443"
+        }
+      },
+      "auth": {
+        "oidc": {
+          "issuer": "http://localhost:8180/default",
+          "client": {"id": "rag-cli"}
+        },
+        "admin": {"groups": "rag-admins"}
+      }
+    }
+  }
+}

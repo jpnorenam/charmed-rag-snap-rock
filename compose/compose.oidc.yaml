@@ -1,0 +1,48 @@
+# Overlay: ragd's remote OIDC listener behind a TLS proxy, signing in against a
+# mock IdP. Use with the base file (see README, "Remote access with OIDC"):
+#
+#   docker compose -f compose.yaml -f compose.oidc.yaml up -d
+#
+# Stands in for the charm's ingress (caddy) and Identity Platform (idp) relations.
+
+services:
+  rag:
+    volumes:
+      # Base config merged with oidc/remote.json (generated, see README).
+      - ./oidc/config:/etc/rag-cli:ro
+      - ./oidc/003-oidc.yaml:/var/lib/pebble/default/layers/003-oidc.yaml:ro
+    ports:
+      # The IdP shares this network namespace (below), so its port is published here.
+      - "127.0.0.1:8180:8180"
+
+  # Mock OIDC provider. It runs in the rag container's network namespace so its
+  # issuer, http://localhost:8180/default, is the same URL for the browser (through
+  # the published port) and for ragd (on loopback): the issuer is derived from the
+  # request host, and ragd checks that it matches auth.oidc.issuer.
+  idp:
+    image: ghcr.io/navikt/mock-oauth2-server:6.1.1
+    network_mode: service:rag
+    depends_on:
+      - rag
+    environment:
+      SERVER_PORT: "8180"
+      JSON_CONFIG_PATH: /idp/idp.json
+    volumes:
+      - ./oidc/idp.json:/idp/idp.json:ro
+    restart: unless-stopped
+
+  # TLS termination in front of ragd's remote listener (api.remote.address :8090),
+  # standing in for the Kubernetes ingress. ragd requires an https:// api.remote.url.
+  caddy:
+    image: caddy:2.10.2
+    depends_on:
+      - rag
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./oidc/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    restart: unless-stopped
+
+volumes:
+  caddy-data:

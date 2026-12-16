@@ -28,9 +28,11 @@ The CI workflows have not run yet.
   G6). When that branch merges and reaches `latest/edge`, switch `stage-snaps` back.
   The branch snap must be published with build info (`snap/manifest.yaml`), or the
   pack fails on purpose at the manifest copy.
-- **Not yet reachable from outside the pod.** ragd listens on its unix socket, and
-  its TCP listener (which also serves the UI) binds loopback only. That is gap G4/G5,
-  still open.
+- **Reachable through an opt-in remote OIDC listener.** Since rag-cli revision 47
+  (rag-snap `d0e8530`), ragd can serve the API and UI on a remote listener behind an
+  ingress, authenticated by OIDC, enabled only through `RAG_CONFIG_FILE`. That answers
+  gap G4/G5; `compose/compose.oidc.yaml` exercises it locally. The charm side (ingress
+  and `oauth` relations) is not written yet.
 - **Verified layout** of the staged snap: `/opt/rag-cli/bin/{rag,ragd}`,
   `/opt/tika/tika-server.jar`, `/usr/lib/jvm/java-21-openjdk-amd64`,
   `/usr/bin/elasticdump`, `/usr/bin/curl`, the `snap.rag-cli/` metadata directory, and
@@ -166,8 +168,10 @@ These are tracked in `docs/porting-gaps.md`. Do not settle them silently in code
    `add-container-runtime-support`. It is implemented (commit `55f141d`) and published to
    the branch channel `rag-cli/latest/edge/container-runtime`, which the rock stages. It
    is not merged into rag-snap `main` or published to `latest/edge` yet.
-2. G4/G5: how the charm, and anything else in the cluster, reaches ragd: a shared
-   socket volume, or a new non-loopback listener upstream.
+2. G4/G5: how the charm, and anything else in the cluster, reaches ragd. This is
+   decided: an opt-in remote listener upstream, authenticated by OIDC (rag-snap
+   OpenSpec change `add-oidc-authentication`, branch `feat/container-runtime`,
+   published as revision 47 of the branch channel). Not merged into rag-snap `main`.
 3. The rock name (`charmed-rag-snap`, after this repo; the snap is `rag-cli`). The
    GHCR namespace is decided: `ghcr.io/jpnorenam`, the repo owner, because the
    release workflow's `GITHUB_TOKEN` can push only there. Moving to an org means

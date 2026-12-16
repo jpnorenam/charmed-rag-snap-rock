@@ -1,0 +1,11 @@
+# Stands in for the Kubernetes ingress: terminates TLS for ragd's remote listener.
+# `local_certs` issues a certificate for localhost from Caddy's own CA; the browser
+# warns once. ragd itself never sees TLS.
+{
+	local_certs
+	skip_install_trust
+}
+
+https://localhost:8443 {
+	reverse_proxy rag:8090
+}
